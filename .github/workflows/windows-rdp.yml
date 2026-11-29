@@ -9,15 +9,24 @@ jobs:
     timeout-minutes: 360
 
     steps:
-      - name: 1. Set Password & Enable VNC / SSH
+      - name: 1. Create Admin Account & Enable VNC / SSH
         run: |
-          # Set password for the default 'runner' admin user
-          sudo dscl . -passwd /Users/runner "Ali@2026"
+          # Create new admin user AliAdmin (avoids eDSAuthFailed on existing 'runner' user)
+          sudo dscl . -create /Users/AliAdmin
+          sudo dscl . -create /Users/AliAdmin UserShell /bin/zsh
+          sudo dscl . -create /Users/AliAdmin RealName "AliAdmin"
+          sudo dscl . -create /Users/AliAdmin UniqueID "510"
+          sudo dscl . -create /Users/AliAdmin PrimaryGroupID 20
+          sudo dscl . -create /Users/AliAdmin NFSHomeDirectory /Users/AliAdmin
+          sudo mkdir -p /Users/AliAdmin
+          sudo chown -R AliAdmin:staff /Users/AliAdmin
+          sudo dscl . -passwd /Users/AliAdmin "Ali@2026"
+          sudo dseditgroup -o edit -a AliAdmin -t user admin
 
-          # Enable SSH
-          sudo systemsetup -setremotelogin on
+          # Enable SSH (fallback to launchctl on newer macOS)
+          sudo systemsetup -setremotelogin on || sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist || true
 
-          # Enable macOS Screen Sharing + legacy VNC password (so Windows VNC clients can connect)
+          # Enable macOS Screen Sharing + legacy VNC password for Windows VNC clients
           sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
             -activate \
             -configure -access -on -allowAccessFor -allUsers -privs -all \
@@ -30,11 +39,10 @@ jobs:
         run: |
           brew install tailscale
 
-          # Start tailscaled daemon in background
-          sudo nohup tailscaled --tun=utun9 --state=/var/lib/tailscale/tailscaled.state >/tmp/tailscaled.log 2>&1 &
-          sleep 4
+          sudo mkdir -p /var/lib/tailscale
+          sudo nohup tailscaled --state=/var/lib/tailscale/tailscaled.state >/tmp/tailscaled.log 2>&1 &
+          sleep 5
 
-          # Connect to Tailscale network
           sudo tailscale up --authkey="$TAILSCALE_AUTHKEY" --hostname="github-macos-vnc"
           sleep 5
 
@@ -44,13 +52,14 @@ jobs:
           echo "  >>> macOS VNC SERVER IS READY! <<<"
           echo "  Tailscale IP : $TS_IP"
           echo "  VNC Address  : $TS_IP:5900"
-          echo "  Username     : runner"
+          echo "  Username     : AliAdmin"
           echo "  Password     : Ali@2026"
-          echo "  SSH          : ssh runner@$TS_IP"
+          echo "  SSH          : ssh AliAdmin@$TS_IP"
           echo "=================================================="
 
       - name: 3. Keep Server Alive (6 Hours)
         run: |
+          sudo caffeinate -dims &
           for i in $(seq 1 360); do
             sleep 60
             echo "[$i/360] macOS server running..."
